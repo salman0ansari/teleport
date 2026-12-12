@@ -1,4 +1,5 @@
 //! Native Teleport desktop. Clipboard access is always user-initiated.
+mod local;
 mod transfer;
 mod view;
 
@@ -8,7 +9,7 @@ use gpui::{
 };
 use std::{path::PathBuf, time::Duration};
 use tokio::{
-    runtime::{Handle, Runtime},
+    runtime::{Builder, Handle},
     sync::oneshot,
 };
 use transfer::{Job, Request, Stage};
@@ -17,6 +18,8 @@ use transfer::{Job, Request, Stage};
 enum Mode {
     Share,
     Receive,
+    Nearby,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -33,10 +36,16 @@ enum Action {
     Network,
     Expiry,
     Reveal,
+    Visibility,
+    Search,
+    Refresh,
+    ConfirmClear,
+    ClearHistory,
 }
 
 struct Desktop {
     runtime: Handle,
+    local: local::Local,
     focus: FocusHandle,
     mode: Mode,
     paths: Vec<PathBuf>,
@@ -59,6 +68,7 @@ impl Desktop {
         focus.focus(window);
         Self {
             runtime,
+            local: local::Local::default(),
             focus,
             mode: Mode::Share,
             paths: vec![],
@@ -118,7 +128,7 @@ impl Desktop {
     fn start(&mut self, cx: &mut Context<Self>) {
         let request = match self.mode {
             Mode::Share if !self.paths.is_empty() => Request::Share(self.paths.clone()),
-            Mode::Share => return,
+            Mode::Share | Mode::Nearby | Mode::History => return,
             Mode::Receive => {
                 let (Some(ticket), Some(destination)) =
                     (self.ticket.clone(), self.destination.clone())
@@ -128,6 +138,7 @@ impl Desktop {
                 Request::Receive {
                     ticket,
                     destination,
+                    ledger: local::Ledger::App,
                 }
             }
         };
@@ -156,6 +167,7 @@ impl Desktop {
                     }
                     if !busy {
                         this.cancel = None;
+                        this.local.hide();
                     }
                     if matches!(state, Stage::Done(_)) {
                         this.ticket = None;
@@ -177,15 +189,32 @@ impl Desktop {
     }
 
     fn action(&mut self, action: Action, cx: &mut Context<Self>) {
-        if self.picking || (self.stage.busy() && !matches!(action, Action::Cancel | Action::Copy)) {
+        if self.picking
+            || (self.stage.busy()
+                && !matches!(action, Action::Cancel | Action::Copy | Action::Visibility))
+        {
             return;
         }
         match action {
             Action::Switch(mode) => {
                 self.stage = Stage::Idle;
                 self.mode = mode;
+                self.local.confirm_clear = false;
+                if mode == Mode::History {
+                    self.load_activity(false, cx);
+                }
             }
-            Action::Files | Action::Folder | Action::Destination => self.select(action, cx),
+            Action::Files | Action::Folder | Action::Destination => {
+                if action != Action::Destination {
+                    self.mode = Mode::Share;
+                }
+                self.select(action, cx);
+            }
+            Action::Visibility => self.visibility(cx),
+            Action::Search => self.search(cx),
+            Action::Refresh => self.load_activity(false, cx),
+            Action::ConfirmClear => self.local.confirm_clear = !self.local.confirm_clear,
+            Action::ClearHistory => self.load_activity(true, cx),
             Action::Network => self.local_only = !self.local_only,
             Action::Expiry => self.expiry = (self.expiry + 1) % LIFETIMES.len(),
             Action::Start => self.start(cx),
@@ -196,6 +225,7 @@ impl Desktop {
             }
             Action::Cancel => {
                 self.generation += 1;
+                self.local.hide();
                 if let Some(cancel) = self.cancel.take() {
                     let _ = cancel.send(());
                 }
@@ -246,12 +276,17 @@ impl Desktop {
                 window.remove_window();
                 return;
             }
+            (true, "h") => Action::Switch(Mode::History),
             (true, "v") => Action::Paste,
             (true, "c") => Action::Copy,
             (true, "o") if self.mode == Mode::Receive => Action::Destination,
             (true, "o") if key.modifiers.shift => Action::Folder,
             (true, "o") => Action::Files,
             (false, "escape") if self.stage.busy() => Action::Cancel,
+            (false, "escape") if self.local.confirm_clear => Action::ConfirmClear,
+            (false, "escape") if matches!(self.mode, Mode::History | Mode::Nearby) => {
+                Action::Switch(Mode::Share)
+            }
             (false, "escape") => Action::Reset,
             (false, "enter") if matches!(self.stage, Stage::Done(_)) => Action::Reset,
             (false, "enter") => Action::Start,
@@ -262,7 +297,12 @@ impl Desktop {
 }
 
 fn main() {
-    let runtime = Runtime::new().expect("cannot start the transfer runtime");
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(4)
+        .max_blocking_threads(12)
+        .enable_all()
+        .build()
+        .expect("cannot start the transfer runtime");
     let handle = runtime.handle().clone();
     Application::new().run(move |cx: &mut App| {
         cx.on_window_closed(|cx| {
@@ -279,7 +319,7 @@ fn main() {
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(480.), px(480.))),
+                window_min_size: Some(size(px(520.), px(480.))),
                 app_id: Some("dev.teleport.desktop".into()),
                 ..Default::default()
             },

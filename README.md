@@ -55,7 +55,7 @@ Standard input is spooled to disk before sharing (`teleport send - --name notes.
 
 ## Desktop
 
-The native GPUI application uses the same Rust transfer engine as the CLI. Use a desktop session with the system libraries required by GPUI, then run `cargo run --locked -p teleport-desktop`.
+The native GPUI application shares the CLI transfer engine and private receive history. Nearby discovery and visibility are opt-in. Use a desktop session with the system libraries required by GPUI, then run `cargo run --locked -p teleport-desktop`.
 
 ## Trust and performance
 

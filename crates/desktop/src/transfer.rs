@@ -1,5 +1,6 @@
 //! The GPUI foreground executor never polls transport I/O. Tokio owns the
 //! operation, and a one-value watch channel coalesces fast progress updates.
+use crate::local::Ledger;
 use std::{path::PathBuf, time::Duration};
 use teleport_core::{Options, Progress, Summary, receive, share};
 use tokio::{
@@ -15,6 +16,7 @@ pub enum Stage {
     Sharing {
         ticket: String,
         size: String,
+        port: Option<u16>,
     },
     Receiving {
         completed: u64,
@@ -39,6 +41,7 @@ pub enum Request {
     Receive {
         ticket: String,
         destination: PathBuf,
+        ledger: Ledger,
     },
 }
 
@@ -118,6 +121,7 @@ pub fn start(runtime: &Handle, request: Request, local_only: bool, expires: Dura
                         tx.send_replace(Stage::Sharing {
                             ticket: offer.ticket.clone(),
                             size: size.clone(),
+                            port: offer.udp_port(),
                         });
                         let result = tokio::select! {
                             biased;
@@ -139,6 +143,7 @@ pub fn start(runtime: &Handle, request: Request, local_only: bool, expires: Dura
             Request::Receive {
                 ticket,
                 destination,
+                ledger,
             } => {
                 let progress_tx = tx.clone();
                 let progress = move |p: Progress| {
@@ -152,7 +157,14 @@ pub fn start(runtime: &Handle, request: Request, local_only: bool, expires: Dura
                     biased;
                     _ = &mut cancelled => return,
                     result = receive(&ticket, destination, options, progress) => match result {
-                        Ok(summary) => Stage::Done(describe(&summary)),
+                        Ok(summary) => {
+                            // A history failure must not misreport a verified transfer.
+                            let mut details=describe(&summary);
+                            if !ledger.received(summary.files as u64,summary.bytes).await {
+                                details.push_str(" · History not saved");
+                            }
+                            Stage::Done(details)
+                        },
                         Err(e) => failure(e),
                     }
                 }
@@ -212,11 +224,14 @@ mod tests {
                 panic!("no share ticket")
             };
             let ticket = clipboard_ticket(&ticket).unwrap();
+            let ledger = Ledger::Temporary(dir.path().join("history"));
+            assert!(ledger.list(false).unwrap().is_empty());
             let mut receiver = start(
                 &handle,
                 Request::Receive {
                     ticket,
                     destination: out.clone(),
+                    ledger: ledger.clone(),
                 },
                 true,
                 ttl,
@@ -236,6 +251,15 @@ mod tests {
                 std::fs::read(out.join("note.txt")).unwrap(),
                 b"hello from desktop"
             );
+            let rows = ledger.list(false).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].files, 1);
+            assert_eq!(rows[0].bytes, 18);
+            assert_eq!(rows[0].direction, teleport_state::Direction::Received);
+            let raw = std::fs::read(dir.path().join("history/history.sqlite3")).unwrap();
+            for forbidden in [b"note.txt".as_slice(), b"tp1_", b"inbox"] {
+                assert!(!raw.windows(forbidden.len()).any(|chunk| chunk == forbidden));
+            }
             sender.cancel.send(()).unwrap();
             assert!(sender.events.changed().await.is_err());
         })

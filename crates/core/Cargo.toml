@@ -20,3 +20,12 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+local-relay-test = ["dep:iroh-relay"]
+
+[dependencies.iroh-relay]
+version = "1.7"
+optional = true
+default-features = false
+features = ["server", "test-utils"]

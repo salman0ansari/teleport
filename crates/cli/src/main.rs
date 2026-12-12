@@ -171,6 +171,9 @@ async fn send(args: Send) -> Result<()> {
         None
     };
     let share = teleport_core::share(paths, args.transport.options(args.expires)).await?;
+    if !args.transport.local && !share.advertises_relay() {
+        eprintln!("No relay route is listed in this ticket. Only direct routes are available.");
+    }
     let _announcement = if args.announce {
         if let Some(port) = share.udp_port() {
             match tokio::task::spawn_blocking(move || teleport_state::announce(port)).await {
