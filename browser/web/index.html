@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Receive a file · Teleport</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <img src="/brand.svg" width="280" height="62" alt="Teleport">
+    <section aria-labelledby="heading">
+      <p class="channel">Direct HTTPS <span>·</span> Single use</p>
+      <h1 id="heading">Receive a file</h1>
+      <div id="item" hidden>
+        <bdi id="name"></bdi>
+        <span id="size"></span>
+      </div>
+      <p id="status" role="status">Open the private link from the sender.</p>
+      <button id="receive" hidden>Receive and verify</button>
+      <a id="save" hidden>Save file</a>
+      <noscript>This receiver requires JavaScript and Web Crypto.</noscript>
+    </section>
+    <footer>Only open files from people you trust.</footer>
+  </main>
+</body>
+</html>

@@ -7,7 +7,7 @@ The implementation has been checked on Linux with the Rust toolchain in this rep
 - The CLI smoke test checks real folder transfer, byte comparison, no clobber, private receive history and clean binary stdout.
 - The native GPUI app was built and run on a Linux X11 test display. File drag/drop, ticket creation/copy and a desktop-to-CLI transfer were verified. Tests also cover the desktop transfer worker and cancellation.
 - A disposable certificate-pinned local Iroh relay moved and verified a 2,097,275-byte fixture with direct paths disabled. This does not verify public relay transfer or NAT routes.
-- Linux GPUI history was verified after desktop-to-CLI transfer. Nearby discovery is opt-in; live LAN multicast, native file-picker integration, and Windows/macOS packages remain unverified. Browser receiving and short human codes are not implemented.
+- Linux GPUI history was verified after desktop-to-CLI transfer. Nearby discovery is opt-in; live LAN multicast, native file-picker integration, and Windows/macOS packages remain unverified. Short human codes are not implemented. The separate direct HTTPS receiver was checked in Chromium using a disposable trusted CA: it verified the exact file, refused replay and rejected a checksum mismatch. Public HTTPS and other browser engines remain unverified.
 
 ```sh
 cargo test --locked -p teleport-core -p teleport-cli -p teleport-state

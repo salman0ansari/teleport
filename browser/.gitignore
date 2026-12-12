@@ -1,0 +1,9 @@
+/target/
+__pycache__/
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+one-time-url*.txt
