@@ -18,6 +18,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#cli">CLI</a> ·
   <a href="#desktop">Desktop</a> ·
+  <a href="browser/README.md">Browser receiver</a> ·
   <a href="#trust-and-performance">Trust and performance</a> ·
   <a href="docs/verification.md">Verification</a>
 </p>
@@ -61,6 +62,6 @@ The native GPUI application shares the CLI transfer engine and private receive h
 
 The transfer ticket is a capability; anyone who obtains it may be able to receive the selected content until it expires. Send it only to the intended receiver. QUIC encrypts the connection, including traffic that takes a relay. Treat BLAKE3 verification as integrity checking, not a replacement for protecting your ticket.
 
-Browser receiving and short PAKE codes are not implemented. LAN discovery requires a multicast-capable private interface; a discovery result never includes the ticket. The history log stores completed receive counts and byte totals, not filenames or capabilities.
+The optional [browser receiver](browser/README.md) serves one file over direct, trusted HTTPS using a one-use link. It does not accept native Iroh tickets, use a relay, resume, or send folders. Short PAKE codes are not implemented. LAN discovery requires a multicast-capable private interface; a discovery result never includes the ticket. The history log stores completed receive counts and byte totals, not filenames or capabilities.
 
 Do not read speed claims from examples as benchmarks. LAN speed depends on disks, CPU and network, especially when encryption, parallel chunks, or relay fallback is involved.
