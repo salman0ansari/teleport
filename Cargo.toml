@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/cli",
+    "crates/core",
+    "crates/desktop",
+    "crates/state",
+]
+default-members = ["crates/cli"]
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
+
+[profile.release]
+lto = "thin"
+strip = true

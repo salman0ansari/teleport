@@ -1,0 +1,18 @@
+[package]
+name = "teleport-state"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Private local transfer history and opt-in nearby presence for Teleport"
+
+[dependencies]
+anyhow = "1"
+directories = "6"
+getrandom = "0.3"
+mdns-sd = { version = "0.22", default-features = false }
+rusqlite = { version = "0.44", features = ["bundled"] }
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+tempfile = "3"

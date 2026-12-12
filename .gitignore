@@ -1,0 +1,7 @@
+/target/
+**/target/
+**/__pycache__/
+**/.teleport-partials/
+**/.env
+**/.env.*
+!**/.env.example

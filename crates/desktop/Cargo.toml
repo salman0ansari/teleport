@@ -1,0 +1,19 @@
+[package]
+name = "teleport-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Teleport native file transfer app"
+
+[dependencies]
+gpui = { version = "0.2.2", default-features = false, features = ["wayland", "x11", "windows-manifest"] }
+teleport-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+
+# gpui_http_client 0.2 -> zed-async-tar -> xattr 0.2 still refers to the
+# Linux ENOATTR alias removed in libc 0.2.190.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.189"
+
+[dev-dependencies]
+tempfile = "3"
