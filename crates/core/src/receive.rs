@@ -159,6 +159,16 @@ pub async fn receive(
 ) -> Result<Summary> {
     options.validate()?;
     let (peer, bytes) = Peer::connect(ticket, options.local_only).await?;
+    receive_from(peer, bytes, destination, options, progress).await
+}
+
+pub(crate) async fn receive_from(
+    peer: Peer,
+    bytes: Vec<u8>,
+    destination: PathBuf,
+    options: Options,
+    progress: impl Fn(Progress) + Send + Sync + 'static,
+) -> Result<Summary> {
     let (entries, summary, dir, cache, cache_id) = spawn_blocking(move || -> Result<_> {
         let entries: Vec<Entry> = serde_json::from_slice(&bytes)?;
         let summary = summarize(&entries)?;

@@ -1,4 +1,5 @@
 use super::{Action, Desktop, LIFETIMES, Mode, Stage, transfer::bytes};
+use crate::local::{Activity, Nearby, Presence, age};
 use gpui::{
     Context, Div, ExternalPaths, FontWeight, Window, WindowAppearance, div, prelude::*, px,
     relative, rgb,
@@ -154,13 +155,15 @@ impl Desktop {
         for (mode, id, name) in [
             (Mode::Share, "share-tab", "Share"),
             (Mode::Receive, "receive-tab", "Receive"),
+            (Mode::Nearby, "nearby-tab", "Nearby"),
+            (Mode::History, "history-tab", "History"),
         ] {
             let selected = self.mode == mode;
             tabs = tabs.child(
                 row()
                     .id(id)
                     .h(px(30.))
-                    .px_4()
+                    .px_3()
                     .rounded_md()
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -344,7 +347,183 @@ impl Desktop {
             )
     }
 
+    fn history(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let rows = match &self.local.activity {
+            Activity::Idle | Activity::Loading => {
+                return center().child(t.hint("Reading local history…"));
+            }
+            Activity::Unavailable => {
+                return center()
+                    .child(t.title("History unavailable"))
+                    .child(t.hint("Check permissions on the local state directory."))
+                    .child(t.button("retry", "Try again", Action::Refresh, false, cx));
+            }
+            Activity::Rows(items) => items,
+        };
+        if rows.is_empty() {
+            return center()
+                .child(t.title("No transfers yet"))
+                .child(t.hint("Completed downloads appear here, without names or tickets."))
+                .child(t.button("refresh", "Refresh", Action::Refresh, false, cx));
+        }
+        if self.local.confirm_clear {
+            return center()
+                .child(t.title("Clear all local history?"))
+                .child(t.hint("This includes command-line history. Your files stay intact."))
+                .child(
+                    row()
+                        .gap_2()
+                        .child(t.button("keep", "Keep history", Action::ConfirmClear, false, cx))
+                        .child(t.button(
+                            "confirm",
+                            "Clear history",
+                            Action::ClearHistory,
+                            true,
+                            cx,
+                        )),
+                );
+        }
+        let items = rows.iter().map(|record| {
+            let label = match record.direction {
+                teleport_state::Direction::Sent => "Sent",
+                teleport_state::Direction::Received => "Received",
+            };
+            let count = record.files;
+            let noun = if count == 1 { "file" } else { "files" };
+            row()
+                .w_full()
+                .justify_between()
+                .py_3()
+                .border_b_1()
+                .border_color(rgb(t.line))
+                .child(
+                    row()
+                        .gap_3()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                        .child(t.hint(format!("{count} {noun} · {}", bytes(record.bytes)))),
+                )
+                .child(t.hint(age(record.timestamp)))
+        });
+        column()
+            .size_full()
+            .gap_3()
+            .child(
+                row()
+                    .justify_between()
+                    .child(t.title("Local history"))
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(t.button("refresh", "Refresh", Action::Refresh, false, cx))
+                            .child(t.button(
+                                "clear-history",
+                                "Clear all",
+                                Action::ConfirmClear,
+                                false,
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                column()
+                    .id("history-list")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .children(items),
+            )
+    }
+
+    fn nearby(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let prompt = |title: &str, hint: &str, button: &str| {
+            center()
+                .child(t.title(title))
+                .child(t.hint(hint))
+                .child(t.button("search", button, Action::Search, true, cx))
+        };
+        match &self.local.nearby {
+            Nearby::Idle => prompt(
+                "Find nearby senders",
+                "Search this network for senders who chose to be visible.",
+                "Search for 3 seconds",
+            ),
+            Nearby::Searching => center()
+                .child(t.title("Searching nearby…"))
+                .child(t.hint("Looking for local announcements.")),
+            Nearby::Unavailable => prompt(
+                "Discovery unavailable",
+                "No local multicast connection. You can still paste a ticket.",
+                "Try again",
+            ),
+            Nearby::Found(list) if list.is_empty() => prompt(
+                "No announcements found",
+                "Ask the sender to choose Show nearby on an active share.",
+                "Search again",
+            ),
+            Nearby::Found(list) => {
+                let labels = list.iter().map(|alias| {
+                    row()
+                        .py_3()
+                        .border_b_1()
+                        .border_color(rgb(t.line))
+                        .child(alias.clone())
+                });
+                column()
+                    .size_full()
+                    .gap_2()
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(t.title("Nearby senders"))
+                            .child(t.button("search", "Search again", Action::Search, false, cx)),
+                    )
+                    .child(t.hint("Labels are temporary. Verify the sender separately."))
+                    .child(
+                        column()
+                            .id("nearby-list")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .children(labels),
+                    )
+                    .child(row().justify_end().child(t.button(
+                        "paste-nearby",
+                        "Paste ticket",
+                        Action::Paste,
+                        true,
+                        cx,
+                    )))
+            }
+        }
+    }
+
+    fn presence(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let (message, button) = match &self.local.presence {
+            Presence::Hidden => (
+                "Advertise an anonymous label on this LAN?".to_owned(),
+                "Show nearby",
+            ),
+            Presence::Starting => ("Starting local announcement…".to_owned(), "Cancel"),
+            Presence::Visible(alias) => (format!("Visible as {alias}"), "Hide"),
+            Presence::Unavailable => ("Local announcements unavailable.".to_owned(), "Retry"),
+            Presence::Stopping => return row().child(t.hint("Stopping local announcement…")),
+        };
+        row().gap_3().mt_2().child(t.hint(message)).child(t.button(
+            "visibility",
+            button,
+            Action::Visibility,
+            false,
+            cx,
+        ))
+    }
+
     fn content(&self, t: Theme, cx: &Context<Self>) -> Div {
+        if self.mode == Mode::History {
+            return self.history(t, cx);
+        }
+        if self.mode == Mode::Nearby {
+            return self.nearby(t, cx);
+        }
         let receiving = self.mode == Mode::Receive;
         match &self.stage {
             Stage::Idle | Stage::Failed(_) => {
@@ -387,7 +566,8 @@ impl Desktop {
                             true,
                             cx,
                         )),
-                ),
+                )
+                .child(self.presence(t, cx)),
             Stage::Receiving {
                 completed,
                 total,
@@ -526,6 +706,14 @@ impl Render for Desktop {
                     )
                 },
             )
-            .child(footer.text_size(px(13.)))
+            .child(match self.mode {
+                Mode::Nearby => {
+                    t.hint("Presence is not authorization. You still need a private ticket.")
+                }
+                Mode::History => {
+                    t.hint("Latest 100 transfers on this device. No file names, paths or tickets.")
+                }
+                _ => footer.text_size(px(13.)),
+            })
     }
 }

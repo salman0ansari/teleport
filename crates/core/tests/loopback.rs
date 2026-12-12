@@ -31,6 +31,8 @@ async fn multiple_receivers_get_exact_files_directories_and_empty_entries() -> R
     fs::write(&big, &data)?;
     let sender = share(vec![source, big], opts()).await?;
     assert!(sender.ticket.starts_with("tp1_"));
+    assert!(!sender.advertises_relay());
+    assert!(!sender.relay_connected());
     let port = sender.udp_port().expect("Iroh binds an IPv4 UDP socket");
     assert_ne!(port, 0);
     assert!(

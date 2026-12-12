@@ -5,7 +5,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{
-    Endpoint, EndpointAddr, RelayMode, TransportAddr,
+    Endpoint, EndpointAddr, RelayMode, RelayUrl, TransportAddr, Watcher,
     endpoint::{Connection, RecvStream, SendStream, presets},
 };
 use serde::{Deserialize, Serialize};
@@ -36,35 +36,56 @@ fn local(ip: IpAddr) -> bool {
         IpAddr::V6(v) => v.is_unique_local() || v.is_loopback() || v.is_unicast_link_local(),
     }
 }
-fn restrict(addr: &mut EndpointAddr, local_only: bool) -> Result<()> {
-    let relays = RelayMode::Default.relay_map();
-    addr.addrs.retain(|a| match a {
-        TransportAddr::Ip(v) => {
-            v.port() != 0
-                && !v.ip().is_unspecified()
-                && !v.ip().is_multicast()
-                && (!local_only || local(v.ip()))
-        }
-        TransportAddr::Relay(url) => !local_only && relays.contains(url),
-        _ => false,
-    });
-    ensure!(
-        !addr.addrs.is_empty(),
-        "no usable peer address; check local-only setting"
-    );
-    Ok(())
+/// The ticket does not get to select a new relay server. Match URLs only
+/// against the relay map with which the local endpoint was configured.
+struct Network {
+    mode: RelayMode,
+    #[cfg(all(test, feature = "local-relay-test"))]
+    relay_fixture: Option<iroh_relay::tls::CaTlsConfig>,
 }
-async fn endpoint(local_only: bool) -> Result<Endpoint> {
-    // Minimal + explicit relays, not public DNS publication of the endpoint.
-    Ok(Endpoint::builder(presets::Minimal)
-        .relay_mode(if local_only {
-            RelayMode::Disabled
-        } else {
-            RelayMode::Default
-        })
-        .alpns(vec![ALPN.to_vec()])
-        .bind()
-        .await?)
+impl Network {
+    fn new(local_only: bool) -> Self {
+        Self {
+            mode: if local_only {
+                RelayMode::Disabled
+            } else {
+                RelayMode::Default
+            },
+            #[cfg(all(test, feature = "local-relay-test"))]
+            relay_fixture: None,
+        }
+    }
+    fn restrict(&self, addr: &mut EndpointAddr) -> Result<()> {
+        let relays = self.mode.relay_map();
+        let local_only = matches!(self.mode, RelayMode::Disabled);
+        addr.addrs.retain(|a| match a {
+            TransportAddr::Ip(v) => {
+                v.port() != 0
+                    && !v.ip().is_unspecified()
+                    && !v.ip().is_multicast()
+                    && (!local_only || local(v.ip()))
+            }
+            TransportAddr::Relay(url) => !local_only && relays.contains(url),
+            _ => false,
+        });
+        ensure!(
+            !addr.addrs.is_empty(),
+            "no usable peer address; check local-only setting"
+        );
+        Ok(())
+    }
+    async fn endpoint(&self) -> Result<Endpoint> {
+        // Minimal + explicit relays, not public DNS publication of the endpoint.
+        let builder = Endpoint::builder(presets::Minimal)
+            .relay_mode(self.mode.clone())
+            .alpns(vec![ALPN.to_vec()]);
+        #[cfg(all(test, feature = "local-relay-test"))]
+        let builder = match &self.relay_fixture {
+            Some(ca) => builder.ca_tls_config(ca.clone()).clear_ip_transports(),
+            None => builder,
+        };
+        Ok(builder.bind().await?)
+    }
 }
 
 pub struct Share {
@@ -72,9 +93,30 @@ pub struct Share {
     pub ticket: String,
     pub summary: Summary,
     endpoint: Endpoint,
+    advertised_relays: Vec<RelayUrl>,
     task: JoinHandle<()>,
 }
 impl Share {
+    /// Does the issued ticket include an accepted relay address? This is a
+    /// snapshot, not a claim that any peer is currently using the relay.
+    pub fn advertises_relay(&self) -> bool {
+        !self.advertised_relays.is_empty()
+    }
+
+    /// Is the sender connected to one of the relay addresses in this ticket?
+    /// Reports relay readiness only, never the receiver's actual data path.
+    pub fn relay_connected(&self) -> bool {
+        !self.endpoint.is_closed()
+            && self
+                .endpoint
+                .home_relay_status()
+                .get()
+                .iter()
+                .any(|status| {
+                    status.is_connected() && self.advertised_relays.contains(status.url())
+                })
+    }
+
     /// Local IPv4 UDP socket for optional mDNS presence. Neither this port nor
     /// the announcement authorizes a transfer; the private ticket is required.
     pub fn udp_port(&self) -> Option<u16> {
@@ -137,6 +179,10 @@ struct Server {
     pace: Pacer,
 }
 pub async fn share(paths: Vec<PathBuf>, options: Options) -> Result<Share> {
+    let network = Network::new(options.local_only);
+    share_on(paths, options, &network).await
+}
+async fn share_on(paths: Vec<PathBuf>, options: Options, network: &Network) -> Result<Share> {
     options.validate()?;
     let (export, summary, manifest) = spawn_blocking(move || -> Result<_> {
         let export = Export::prepare(paths)?;
@@ -147,14 +193,14 @@ pub async fn share(paths: Vec<PathBuf>, options: Options) -> Result<Share> {
     })
     .await??;
     let key = random_key()?;
-    let ep = endpoint(options.local_only).await?;
+    let ep = network.endpoint().await?;
     if !options.local_only {
         // A missing relay must not prevent direct LAN transfers.
         let _ = timeout(Duration::from_secs(5), ep.online()).await;
     }
     let mut address = ep.addr();
     for _ in 0..40 {
-        if address.ip_addrs().next().is_some() {
+        if address.ip_addrs().next().is_some() || ep.bound_sockets().is_empty() {
             break;
         }
         sleep(Duration::from_millis(25)).await;
@@ -172,7 +218,8 @@ pub async fn share(paths: Vec<PathBuf>, options: Options) -> Result<Share> {
             address.addrs.insert(TransportAddr::Ip(socket));
         }
     }
-    restrict(&mut address, options.local_only)?;
+    network.restrict(&mut address)?;
+    let advertised_relays = address.relay_urls().cloned().collect();
     let data = Ticket {
         address,
         key: URL_SAFE_NO_PAD.encode(key),
@@ -219,6 +266,7 @@ pub async fn share(paths: Vec<PathBuf>, options: Options) -> Result<Share> {
         ticket,
         summary,
         endpoint,
+        advertised_relays,
         task,
     })
 }
@@ -282,6 +330,9 @@ pub(crate) struct Peer {
 }
 impl Peer {
     pub async fn connect(token: &str, local_only: bool) -> Result<(Self, Vec<u8>)> {
+        Self::connect_on(token, &Network::new(local_only)).await
+    }
+    async fn connect_on(token: &str, network: &Network) -> Result<(Self, Vec<u8>)> {
         ensure!(token.len() <= MAX_TICKET, "invalid ticket length");
         let bytes = URL_SAFE_NO_PAD.decode(
             token
@@ -290,12 +341,12 @@ impl Peer {
         )?;
         let mut ticket: Ticket =
             serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid ticket"))?;
-        restrict(&mut ticket.address, local_only)?;
+        network.restrict(&mut ticket.address)?;
         let key = URL_SAFE_NO_PAD
             .decode(ticket.key)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid ticket key"))?;
-        let ep = endpoint(local_only).await?;
+        let ep = network.endpoint().await?;
         let conn = timeout(Duration::from_secs(30), ep.connect(ticket.address, ALPN))
             .await
             .context("sender did not respond")??;
@@ -323,3 +374,7 @@ impl Peer {
             .context("transfer timed out; retry to resume")??)
     }
 }
+
+#[cfg(all(test, feature = "local-relay-test"))]
+#[path = "relay_test.rs"]
+mod relay_test;
