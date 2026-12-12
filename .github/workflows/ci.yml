@@ -1,0 +1,35 @@
+name: Verify Teleport
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked -p teleport-cli -p teleport-core -p teleport-state --all-targets -- -D warnings
+      - run: cargo test --locked -p teleport-cli -p teleport-core -p teleport-state
+      - run: cargo build --locked -p teleport-cli
+      - run: python3 tests/cli_smoke.py target/debug/teleport
+
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: GPUI Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
+      - run: cargo test --locked -p teleport-desktop
+      - run: cargo build --locked -p teleport-desktop

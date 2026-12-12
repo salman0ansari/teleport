@@ -1,0 +1,20 @@
+[package]
+name = "teleport-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "teleport"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+humantime = "2"
+indicatif = "0.18"
+qrcode = { version = "0.14", default-features = false }
+tempfile = "3"
+teleport-core = { path = "../core" }
+teleport-state = { path = "../state" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "fs", "io-util", "io-std"] }
